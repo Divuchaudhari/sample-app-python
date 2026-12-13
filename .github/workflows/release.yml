@@ -1,0 +1,54 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  release-to-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app code
+        uses: actions/checkout@v4
+
+      - name: Set image name and tag
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+
+      - name: Checkout GitOps repo
+        uses: actions/checkout@v4
+        with:
+          repository: Divuchaudhari/k8s-platform
+          token: ${{ secrets.GITOPS_TOKEN }}
+          path: gitops
+
+      - name: Update dev image tag in Git
+        working-directory: gitops
+        run: |
+          yq -i '.image.repository = strenv(IMAGE) | .image.tag = strenv(TAG)' apps/payments-api/dev/values.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/payments-api/dev/values.yaml
+          git diff --cached --quiet && echo "No change" && exit 0
+          git commit -m "ci: deploy payments-api ${TAG} to dev"
+          git pull --rebase
+          git push
